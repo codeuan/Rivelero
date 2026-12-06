@@ -6,6 +6,35 @@ full raster is scored. On the intended 400 × 400 raster at 5 m, the 10 × 10
 candidate grid occupies the central 1 × 1 km. All bearings point towards the
 landscape centre. Comparisons use a flat-earth model in both engines.
 
+## Build the DEM from Unreal SceneDepth
+
+In the same Unreal level used for validation, capture the landscape with a
+perspective `SceneCapture2D` at pitch −90°, yaw 0°, and roll 0°. Set the capture
+source to **SceneDepth in R**, use a 32-bit float render target, and export the
+raw forward depth in centimetres as an EXR. Capture terrain only so foliage
+and props cannot enter the elevation surface.
+
+From the repository root, install the converter's additional dependencies and
+run it with the capture properties from Unreal:
+
+```shell
+python -m pip install 'OpenEXR>=3.3' scipy rasterio
+python src/Camera/unreal_depth_to_dem.py RT_RuralAustralia_DepthTEST2.exr terrain.tif --capture-cm 0 0 51000 --fov-deg 90 --cell-size-m 5
+```
+
+The command uses the Rural Australia capture settings as an example. For a
+fixed footprint, set `--bounds-m WEST SOUTH EAST NORTH` in local metres, with
+each extent a multiple of the cell size. If the converter reports missing cell
+centres, choose a fully captured footprint or recapture the terrain. A 400 ×
+400 grid at 5 m needs a continuous 2 km × 2 km footprint.
+
+Use the printed `northwest_cm` and `datum_z_cm` when starting the Unreal bridge
+or the trace script. The coordinates identify the centre of the first raster
+cell in the Unreal level. Select the GeoTIFF as the experiment's **Terrain
+DEM**.
+
+## Run from the command line
+
 1. Prepare a fresh batch. Select the pilot range explicitly (150, 250 or 400 m).
 
    ```shell

@@ -51,6 +51,11 @@ def prepare(args, root, layout_builder=None, checkpoint=lambda: None):
     heights = band.ReadAsArray().astype("<f4")
     if not np.isfinite(heights).all() or not band.GetMaskBand().ReadAsArray().all():
         raise ValueError("The experiment requires a complete DEM without missing cells.")
+    if crs and crs.IsLocal():
+        # Validate the file's original mask before copying its elevations to the
+        # CRS-free viewshed dataset. Local coordinates have no Earth ellipsoid.
+        dem = open_viewshed_dem(args.dem, strip_crs=True)
+        band = dem.GetRasterBand(1)
     h, w = heights.shape
     if min(h, w) < 20 or not 1 <= args.cameras <= 100 or args.replicates < 1:
         raise ValueError("Need at least 20x20 cells, 1–100 cameras and positive replicates.")
