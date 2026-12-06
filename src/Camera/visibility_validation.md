@@ -33,6 +33,23 @@ or the trace script. The coordinates identify the centre of the first raster
 cell in the Unreal level. Select the GeoTIFF as the experiment's **Terrain
 DEM**.
 
+### Capture terrain and plants for a DSM
+
+For a digital surface model, include the Landscape and vegetation in the
+SceneDepth capture. **Render Scene Primitives** also includes foliage painted
+into the level. Check that the plants are visible from the capture height, then
+export a fresh EXR. Use `--cell-max` to keep the highest captured elevation
+within each raster cell, including plant tops sampled away from cell centres.
+
+```shell
+python src/Camera/unreal_depth_to_dem.py RT_RuralAustralia_DSM_1200m.exr surface.tif --capture-cm 0 0 120000 --fov-deg 90 --cell-size-m 5 --bounds-m -1000 -1000 1000 1000 --max-depth-m 1500 --cell-max
+```
+
+Match the actual capture transform and footprint. The example depth cutoff
+assumes the surface lies above Unreal Z = −300 m. The current experiment
+runner uses its Terrain DEM for ground elevations under cameras and plants.
+Use a bare-earth DEM for that input and retain the DSM as a surface raster.
+
 ## Run from the command line
 
 1. Prepare a fresh batch. Select the pilot range explicitly (150, 250 or 400 m).

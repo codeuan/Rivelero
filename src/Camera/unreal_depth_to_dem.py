@@ -1,4 +1,4 @@
-"""Convert a terrain-only Unreal perspective SceneDepth EXR to a Rivelero DEM.
+"""Convert an Unreal perspective SceneDepth EXR to an elevation GeoTIFF.
 
 Requires OpenEXR >= 3.3, numpy, rasterio, and scipy. The capture must use
 forward depth in centimetres, yaw/roll zero, and pitch -90 degrees.
@@ -93,6 +93,19 @@ def sample_surface(east, north, elevation, valid, grid_east, grid_north):
     return output
 
 
+def sample_cell_maxima(east, north, elevation, valid, transform, shape):
+    """Keep the highest captured elevation within each raster cell."""
+    height, width = shape
+    west, north_edge = transform.c, transform.f
+    east_edge, south = transform * (width, height)
+    inside = valid & (east >= west) & (east < east_edge) & (north > south) & (north <= north_edge)
+    cols = ((east[inside] - west) / transform.a).astype(np.intp).clip(0, width - 1)
+    rows = ((north_edge - north[inside]) / -transform.e).astype(np.intp).clip(0, height - 1)
+    output = np.full(shape, -np.inf)
+    np.maximum.at(output, (rows, cols), elevation[inside])
+    return output
+
+
 def convert(args):
     depth, channel = read_depth(args.depth_exr, args.channel)
     east, north, z, valid = back_project(depth, args.capture_cm, args.fov_deg, args.max_depth_m)
@@ -114,24 +127,31 @@ def convert(args):
     if width * height > depth.size:
         raise ValueError("The grid has more cells than the capture has pixels. Check bounds and depth or increase cell size.")
 
-    grid_east, grid_north = np.meshgrid(west + (np.arange(width) + 0.5) * cell,
-                                       north_edge - (np.arange(height) + 0.5) * cell)
-    surface = sample_surface(east, north, z, valid, grid_east, grid_north)
+    transform = from_origin(west, north_edge, cell, cell)
+    if args.cell_max:
+        surface = sample_cell_maxima(east, north, z, valid, transform, (height, width))
+        resampling = "maximum captured elevation per cell"
+    else:
+        grid_east, grid_north = np.meshgrid(west + (np.arange(width) + 0.5) * cell,
+                                           north_edge - (np.arange(height) + 0.5) * cell)
+        surface = sample_surface(east, north, z, valid, grid_east, grid_north)
+        resampling = "cell centre, interpolated from adjacent depth pixels"
     missing = np.count_nonzero(~np.isfinite(surface))
     if missing:
-        raise ValueError(f"{missing:,} of {surface.size:,} centres lack terrain samples; no GeoTIFF written. "
-                         "Choose bounds covered by the capture or recapture the missing terrain.")
+        locations = "cells" if args.cell_max else "centres"
+        raise ValueError(f"{missing:,} of {surface.size:,} {locations} lack depth samples; no GeoTIFF written. "
+                         "Choose bounds covered by the capture or recapture the missing area.")
 
-    nw_x = float(grid_north[0, 0] * 100)
-    nw_y = float(grid_east[0, 0] * 100)
+    nw_east, nw_north = transform * (0.5, 0.5)
+    nw_x, nw_y = nw_north * 100, nw_east * 100
     with rasterio.open(args.output, "w", driver="GTiff", width=width, height=height, count=1,
                        dtype="float32", crs=LOCAL_CRS,
-                       transform=from_origin(west, north_edge, cell, cell), compress="deflate") as dst:
+                       transform=transform, compress="deflate") as dst:
         dst.write(surface.astype(np.float32), 1)
         dst.update_tags(source="Unreal perspective SceneDepth", depth_channel=channel, coordinate_mode="unreal_local",
                         capture_xyz_cm=",".join(map(str, args.capture_cm)), capture_horizontal_fov_deg=args.fov_deg,
                         unreal_northwest_x_cm=nw_x, unreal_northwest_y_cm=nw_y, unreal_datum_z_cm=0,
-                        elevation_resampling="cell centre, interpolated from adjacent depth pixels")
+                        elevation_resampling=resampling)
 
     print(f"Wrote {args.output} ({width} × {height} at {cell:g} m, no missing cells).")
     print(f"Elevation {surface.min():.3f} to {surface.max():.3f} m.")
@@ -146,6 +166,8 @@ def main():
     parser.add_argument("--fov-deg", type=float, default=90)
     parser.add_argument("--channel")
     parser.add_argument("--cell-size-m", type=float, default=5)
+    parser.add_argument("--cell-max", action="store_true",
+                        help="Keep the maximum captured elevation in each cell for a surface with vegetation.")
     parser.add_argument("--bounds-m", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     parser.add_argument("--max-depth-m", type=float, default=math.inf,
                         help="Exclude background pixels farther than this forward depth.")
